@@ -1,0 +1,33 @@
+# Managed HTTPS/WSS hosting; persistent storage and a paid always-on instance.
+# Review the provider's current charges before deploying this blueprint.
+services:
+  - type: web
+    name: familyguard
+    runtime: node
+    plan: starter
+    rootDir: server
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    numInstances: 1
+    disk:
+      name: familyguard-data
+      mountPath: /var/data/familyguard
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: ">=22 <23"
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_FILE
+        value: /var/data/familyguard/devices.json
+      - key: MAX_DEVICES
+        value: "2"
+      - key: ENROLLMENT_CODE
+        generateValue: true
+      - key: REQUIRE_TURN
+        value: "true"
+      - key: CLOUDFLARE_TURN_KEY_ID
+        sync: false
+      - key: CLOUDFLARE_TURN_API_TOKEN
+        sync: false
