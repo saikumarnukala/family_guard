@@ -20,6 +20,8 @@ The local-computer instructions below remain useful for development and same-Wi-
 
 ## Included
 
+**Phone updates:** Version 0.3.0 adds an in-app **App updates → Check → Download update → Install update** flow. Install this version manually once, then future compatible releases can be downloaded inside the app. Android asks for installation confirmation. See [the mobile update guide](docs/APP_UPDATES.md).
+
 | Feature | Behavior |
 | --- | --- |
 | Private pairing | One parent phone and one child phone per pair; single-use 8-digit code, valid for 5 minutes |

@@ -7,8 +7,10 @@ class GuardApp : Application() {
     private val shareServiceIntent by lazy { Intent(this, ShareService::class.java) }
     lateinit var repository: GuardRepository
     lateinit var rtc: RtcEngine
+    lateinit var updates: AppUpdates
     override fun onCreate() {
         super.onCreate()
+        updates = AppUpdates(this)
         repository = GuardRepository(this)
         rtc = RtcEngine(this, repository)
         repository.onSignal = { rtc.receive(it) }

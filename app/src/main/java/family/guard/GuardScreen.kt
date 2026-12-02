@@ -37,7 +37,7 @@ fun FamilyGuardTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun GuardScreen(repo: GuardRepository, rtc: RtcEngine, onAcceptShare: (LiveSession) -> Unit,
+fun GuardScreen(repo: GuardRepository, rtc: RtcEngine, updates: AppUpdates, onInstallUpdate: () -> Unit, onAcceptShare: (LiveSession) -> Unit,
     onAcceptCommand: (ChildRequest) -> Unit, onUsageSettings: () -> Unit, hasUsageAccess: () -> Boolean,
     onShareReport: (Boolean) -> Unit, onMap: (SharedLocation) -> Unit) {
     val state by repo.state.collectAsStateWithLifecycle()
@@ -57,6 +57,7 @@ fun GuardScreen(repo: GuardRepository, rtc: RtcEngine, onAcceptShare: (LiveSessi
                 }
                 if (state.registered) TextButton(onClick = { settings = !settings }) { Text(if (settings) "Home" else "Settings") }
             }
+            UpdateCard(updates, onInstallUpdate, state.live != null)
             if (!state.registered) Onboarding(state, repo)
             else {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -113,6 +114,47 @@ fun GuardScreen(repo: GuardRepository, rtc: RtcEngine, onAcceptShare: (LiveSessi
             else -> "${state.peer?.name} is checking that you’re okay. Tap ‘I’m okay’ to reply."
         }) }, confirmButton = { Button(onClick = { onAcceptCommand(request) }) { Text(if (request.command == "checkin") "I’m okay" else "Accept") } },
             dismissButton = { TextButton(onClick = { repo.respondCommand(request, false) }) { Text("Not now") } })
+    }
+}
+
+@Composable
+private fun UpdateCard(updates: AppUpdates, onInstall: () -> Unit, liveSharing: Boolean) {
+    val state by updates.state.collectAsStateWithLifecycle()
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val release = state.release
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text(if (release != null) "Update available · ${release.versionName}" else "App updates", fontWeight = FontWeight.SemiBold)
+                Text("Installed version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = { expanded = true; updates.check() }, enabled = !state.checking && !state.downloading) {
+                Text(if (state.checking) "Checking…" else "Check")
+            }
+        }
+        if (expanded || release != null || state.downloading || state.ready) {
+            state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (release != null && release.notes.isNotBlank()) {
+                Text("What’s new", fontWeight = FontWeight.SemiBold)
+                Text(release.notes, style = MaterialTheme.typography.bodySmall)
+            }
+            if (state.downloading) {
+                LinearProgressIndicator(progress = { state.progress / 100f }, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Downloading · ${state.progress}%", modifier = Modifier.weight(1f))
+                    TextButton(onClick = updates::cancel) { Text("Cancel") }
+                }
+            } else if (release != null) {
+                if (state.ready) {
+                    Button(onClick = onInstall, enabled = !liveSharing, modifier = Modifier.fillMaxWidth()) { Text("Install update") }
+                    if (liveSharing) Text("Stop sharing before installing.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Button(onClick = { updates.download() }, enabled = !state.checking && release.minSdk <= android.os.Build.VERSION.SDK_INT,
+                        modifier = Modifier.fillMaxWidth()) { Text("Download update · ${release.size / (1024 * 1024)} MB") }
+                }
+                Text("Android will ask you to confirm installation. Your family setup is kept when updating with the same signing key.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 

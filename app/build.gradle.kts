@@ -23,8 +23,8 @@ android {
         applicationId = "family.guard"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"$familyServerUrl\"")
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -46,4 +46,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.github.webrtc-sdk:android:125.6422.07")
+    testImplementation("junit:junit:4.13.2")
 }

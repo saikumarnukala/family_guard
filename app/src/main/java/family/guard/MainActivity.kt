@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -23,6 +24,10 @@ class MainActivity : ComponentActivity() {
     private val repo get() = app.repository
     private var pendingShare: LiveSession? = null
     private var pendingLocation: ChildRequest? = null
+    private val installPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (packageManager.canRequestPackageInstalls()) installUpdate()
+        else app.updates.message("To install, allow FamilyGuard under Install unknown apps, then tap Install update again.")
+    }
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val live = pendingShare
         if (live != null) {
@@ -45,7 +50,7 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             FamilyGuardTheme {
-                GuardScreen(repo, app.rtc,
+                GuardScreen(repo, app.rtc, app.updates, onInstallUpdate = ::installUpdate,
                     onAcceptShare = ::acceptShare,
                     onAcceptCommand = { request ->
                         if (request.command == "location") requestLocation(request) else repo.respondCommand(request, true)
@@ -62,7 +67,26 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    override fun onStart() { super.onStart(); repo.appVisible = true; repo.connect() }
+    override fun onStart() { super.onStart(); repo.appVisible = true; repo.connect(); app.updates.checkIfDue() }
+    private fun installUpdate() {
+        if (repo.state.value.live != null) {
+            app.updates.message("Stop the live sharing session before installing an update."); return
+        }
+        if (!packageManager.canRequestPackageInstalls()) {
+            runCatching { installPermission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri())) }
+                .onFailure { app.updates.message("Open Android Settings → Apps → FamilyGuard → Install unknown apps, then allow updates.") }
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                val file = app.updates.verifiedFile()
+                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.updates", file)
+                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                app.updates.message("Confirm the update in Android’s installer. If you cancel, tap Install update to try again.")
+            } catch (e: Exception) { app.updates.message(e.message ?: "Could not open the Android installer") }
+        }
+    }
     override fun onStop() {
         super.onStop()
         if (isChangingConfigurations) return

@@ -1,0 +1,8 @@
+Update FamilyGuard directly from your phone.
+
+- Check for updates and read release notes in Parent or Child mode.
+- Download the APK with progress and cancellation.
+- Verify the download checksum, app version and original signing certificate before installation.
+- Open Android's installer from the app and keep your family setup after updating.
+
+This version also includes the prepared cloud connection and media-relay integration. Cloud hosting still requires setup. Live camera, microphone and screen sharing continue to require visible approval.

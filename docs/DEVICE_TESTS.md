@@ -49,4 +49,15 @@ Use test accounts/device names and non-sensitive content. Record each phone mode
 - Verify registration fails with the wrong family access code and with more than two devices on the provided cloud configuration. Verify an APK with the cloud URL preconfigured opens setup without requiring users to enter an address.
 - Test a release-signed APK against HTTPS; verify HTTP registration is rejected.
 
+## App updates
+
+- Install the update-enabled APK manually once over the existing installation and verify pairing remains.
+- Check for a newer published release from both Parent and Child modes, including when the family server is offline.
+- Download a compatible newer release; verify progress, cancellation, interrupted-download retry, and insufficient-storage handling.
+- Attempt a checksum-mismatched, wrong-package and wrong-signing-key update in an isolated test release environment; verify none reaches installation.
+- Tap Install, decline the Android unknown-app-source permission, and verify the app explains how to retry. Grant it and verify the system installer appears without downloading twice.
+- Cancel the system installer, return to FamilyGuard, then tap Install again. Verify the update succeeds without clearing app storage, and the saved family registration is preserved.
+- Attempt installation during live sharing; verify it is disabled until sharing ends.
+- Reopen the updated version and verify it reports the installed version and does not offer the same version again.
+
 Do not mark hardware scenarios as passed until observed on both actual devices.
