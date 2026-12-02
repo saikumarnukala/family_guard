@@ -1,0 +1,9 @@
+Simpler permission setup and visible automatic reconnection.
+
+- Review camera, microphone, approximate-location and notification permissions on the child phone.
+- Grant selected missing Android permissions in one setup flow; already granted permissions are reused.
+- Automatically reconnect while FamilyGuard is open, with a visible retry countdown and Pause connection control.
+- Stop retries when the app is in the background, automatic reconnect is disabled, or registration is rejected.
+- Keep live sessions stopped after a connection loss. Every new live-sharing session still needs approval, and screen sharing still shows Android's capture prompt.
+
+Update on both phones from App updates. Your existing family connection settings are preserved. Cloud access continues to require the separately configured online service and relay.

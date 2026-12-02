@@ -15,6 +15,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.content.FileProvider
+import androidx.core.app.NotificationManagerCompat
+import android.app.NotificationManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -24,11 +29,18 @@ class MainActivity : ComponentActivity() {
     private val repo get() = app.repository
     private var pendingShare: LiveSession? = null
     private var pendingLocation: ChildRequest? = null
+    private var permissionReadiness by mutableStateOf(PermissionReadiness())
+    private var settingUpPermissions by mutableStateOf(false)
+    private val setupPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        settingUpPermissions = false
+        refreshPermissionReadiness()
+    }
     private val installPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (packageManager.canRequestPackageInstalls()) installUpdate()
         else app.updates.message("To install, allow FamilyGuard under Install unknown apps, then tap Install update again.")
     }
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshPermissionReadiness()
         val live = pendingShare
         if (live != null) {
             if (requiredPermissions(live.kind).all(::granted)) continueSharing(live)
@@ -51,6 +63,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             FamilyGuardTheme {
                 GuardScreen(repo, app.rtc, app.updates, onInstallUpdate = ::installUpdate,
+                    permissions = permissionReadiness, settingUpPermissions = settingUpPermissions,
+                    onSetupPermissions = ::requestSetupPermissions,
+                    onAppSettings = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri())) },
+                    onNotificationSettings = { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) },
                     onAcceptShare = ::acceptShare,
                     onAcceptCommand = { request ->
                         if (request.command == "location") requestLocation(request) else repo.respondCommand(request, true)
@@ -67,7 +83,36 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    override fun onStart() { super.onStart(); repo.appVisible = true; repo.connect(); app.updates.checkIfDue() }
+    override fun onStart() { super.onStart(); repo.onAppVisibilityChanged(true); app.updates.checkIfDue() }
+    override fun onResume() { super.onResume(); refreshPermissionReadiness() }
+    private fun notificationsAvailable(): Boolean {
+        val channel = getSystemService(NotificationManager::class.java).getNotificationChannel("sharing")
+        return NotificationManagerCompat.from(this).areNotificationsEnabled() && channel?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+    private fun refreshPermissionReadiness() {
+        permissionReadiness = PermissionReadiness(
+            camera = granted(Manifest.permission.CAMERA), microphone = granted(Manifest.permission.RECORD_AUDIO),
+            location = granted(Manifest.permission.ACCESS_COARSE_LOCATION), notifications = notificationsAvailable(),
+            usage = DeviceInsights.hasUsageAccess(this))
+    }
+    private fun requestSetupPermissions(selected: Set<String>) {
+        if (settingUpPermissions || repo.state.value.role != "child" || repo.state.value.live != null) return
+        val requested = selected.mapNotNull { key -> when (key) {
+            "camera" -> Manifest.permission.CAMERA
+            "microphone" -> Manifest.permission.RECORD_AUDIO
+            "location" -> Manifest.permission.ACCESS_COARSE_LOCATION
+            "notifications" -> if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null
+            else -> null
+        } }.filterNot(::granted)
+        if (requested.isEmpty()) {
+            refreshPermissionReadiness()
+            if ("notifications" in selected && !permissionReadiness.notifications)
+                repo.notice("The sharing notification channel is disabled. Open notification settings and enable it.")
+            return
+        }
+        settingUpPermissions = true
+        setupPermissions.launch(requested.toTypedArray())
+    }
     private fun installUpdate() {
         if (repo.state.value.live != null) {
             app.updates.message("Stop the live sharing session before installing an update."); return
@@ -90,7 +135,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (isChangingConfigurations) return
-        repo.appVisible = false
+        repo.onAppVisibilityChanged(false)
         // Parent viewing ends when leaving the app; child capture continues only via its visible service.
         if (repo.state.value.role == "parent") {
             if (repo.state.value.live != null) repo.stopSharing()
@@ -109,6 +154,11 @@ class MainActivity : ComponentActivity() {
         if (missing.isEmpty()) continueSharing(live) else permissions.launch(missing.toTypedArray())
     }
     private fun continueSharing(live: LiveSession) {
+        if (!notificationsAvailable()) {
+            repo.respondShare(live.id, false); pendingShare = null
+            repo.notice("Enable FamilyGuard’s sharing notifications in Android settings before starting live sharing.")
+            refreshPermissionReadiness(); return
+        }
         if (live.kind == "screen") projection.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
         else { startSharing(live, null); pendingShare = null }
     }

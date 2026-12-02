@@ -4,6 +4,8 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,10 +28,13 @@ class GuardRepository(context: Context) {
         .readTimeout(20, TimeUnit.SECONDS).pingInterval(15, TimeUnit.SECONDS).build()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutable = MutableStateFlow(GuardState(registered = store.token.isNotEmpty(),
-        server = store.server, role = store.role, name = store.name))
+        server = store.server, role = store.role, name = store.name, autoReconnect = store.autoReconnect))
     val state = mutable.asStateFlow()
     private var socket: WebSocket? = null
+    private var retryJob: Job? = null
+    private val recovery = ConnectionRecovery()
     var appVisible: Boolean = false
+        private set
     var onSignal: (JSONObject) -> Unit = {}
     var onParentSession: (String) -> Unit = {}
     var onSessionEnd: () -> Unit = {}
@@ -64,49 +69,111 @@ class GuardRepository(context: Context) {
         val result = api("/api/register", "POST", JSONObject().put("role", role).put("name", name.trim())
             .put("enrollmentCode", enrollmentCode.trim()), base, "")
         store.server = base; store.role = role; store.name = name.trim(); store.token = result.getString("token")
+        store.autoReconnect = true
         mutable.value = GuardState(registered = true, server = base, role = role, name = name.trim())
         connect()
     }
+    fun onAppVisibilityChanged(visible: Boolean) {
+        appVisible = visible
+        if (visible) {
+            if (state.value.autoReconnect && !recovery.blocked && retryJob?.isActive != true) openSocket()
+        } else {
+            retryJob?.cancel(); retryJob = null
+            mutable.update { it.copy(retryAt = 0) }
+        }
+    }
+    fun setAutoReconnect(enabled: Boolean) {
+        store.autoReconnect = enabled
+        mutable.update { it.copy(autoReconnect = enabled) }
+        if (enabled) connect()
+        else {
+            retryJob?.cancel(); retryJob = null
+            mutable.update { it.copy(retryAt = 0, connectionMessage = if (!it.connected && !it.connecting) "Automatic reconnect is off. Tap Connect when you’re ready." else it.connectionMessage) }
+        }
+    }
+    fun pauseConnection() {
+        setAutoReconnect(false)
+        disconnect()
+        mutable.update { it.copy(connectionMessage = "Connection paused. No requests will be received until you reconnect.") }
+    }
     fun connect() {
-        if (!state.value.registered || socket != null) return
-        mutable.update { it.copy(connecting = true) }
+        retryJob?.cancel(); retryJob = null
+        recovery.manualRetry()
+        mutable.update { it.copy(retryAt = 0) }
+        openSocket()
+    }
+    private fun openSocket() {
+        if (!state.value.registered || !appVisible || socket != null) return
+        mutable.update { it.copy(connecting = true, retryAt = 0, connectionMessage = "Connecting to your family…") }
         val url = store.server.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/socket"
         socket = client.newWebSocket(Request.Builder().url(url).header("Authorization", "Bearer ${store.token}").build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                scope.launch { if (socket === webSocket) mutable.update { it.copy(connected = true, connecting = false) } }
+                scope.launch {
+                    if (socket === webSocket) mutable.update { it.copy(connected = true, connecting = false, retryAt = 0, connectionMessage = null) }
+                }
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 scope.launch { if (socket === webSocket) runCatching { event(JSONObject(text)) }.onFailure { notice("Invalid server response") } }
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                scope.launch { if (socket === webSocket) disconnected("Connection lost. Open both apps and tap Reconnect.") }
+                scope.launch {
+                    if (socket === webSocket) {
+                        val unauthorized = response?.code == 401 || response?.code == 403
+                        connectionLost(if (unauthorized) "This device’s registration was rejected. Check your family setup before trying again."
+                            else "Connection lost. Live sharing has stopped.", unauthorized)
+                    }
+                }
             }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, reason) }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                scope.launch { if (socket === webSocket) disconnected("Disconnected. Tap Reconnect to try again.") }
+                scope.launch {
+                    if (socket === webSocket) {
+                        val replaced = reason == "Connection replaced" || reason == "Device removed"
+                        connectionLost(if (replaced) "Connection ended: $reason. Automatic retries are paused." else "Connection ended. Live sharing has stopped.", replaced)
+                    }
+                }
             }
         })
+    }
+    private fun connectionLost(message: String, blocked: Boolean) {
+        disconnected(null)
+        if (blocked) recovery.stopRetrying()
+        mutable.update { it.copy(connectionMessage = message) }
+        scheduleReconnect()
+    }
+    private fun scheduleReconnect() {
+        if (retryJob?.isActive == true || socket != null) return
+        val delayMs = recovery.nextDelay(state.value.registered, appVisible, state.value.autoReconnect) ?: return
+        mutable.update { it.copy(retryAt = System.currentTimeMillis() + delayMs) }
+        retryJob = scope.launch {
+            delay(delayMs)
+            retryJob = null
+            if (appVisible && state.value.autoReconnect && !recovery.blocked) openSocket()
+            else mutable.update { it.copy(retryAt = 0) }
+        }
     }
     private fun disconnected(message: String?) {
         socket = null
         mutable.update { it.copy(connected = false, connecting = false, live = null, request = null,
-            report = null, peer = it.peer?.copy(online = false), notice = message ?: it.notice) }
+            report = null, retryAt = 0, peer = it.peer?.copy(online = false), notice = message ?: it.notice) }
         onSessionEnd()
     }
     fun disconnect() {
+        retryJob?.cancel(); retryJob = null
         val old = socket; socket = null
         old?.close(1000, "App paused")
         disconnected(null)
     }
     fun send(message: JSONObject): Boolean {
         if (!state.value.connected || socket?.send(message.toString()) != true) {
-            notice("Not connected. Open both apps and tap Reconnect."); return false
+            notice("Not connected yet. Keep FamilyGuard open and check the connection status."); return false
         }
         return true
     }
     private fun event(event: JSONObject) {
         when (event.optString("type")) {
             "state" -> {
+                recovery.connected()
                 val peer = event.optJSONObject("peer")?.device()
                 mutable.update { it.copy(peer = peer, report = event.optJSONObject("telemetry")?.report(),
                     invite = if (peer != null) null else it.invite,

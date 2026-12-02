@@ -46,5 +46,8 @@ class DeviceStore(context: Context) {
     var name: String
         get() = prefs.getString("name", "") ?: ""
         set(value) { prefs.edit { putString("name", value) } }
+    var autoReconnect: Boolean
+        get() = prefs.getBoolean("autoReconnect", true)
+        set(value) { prefs.edit { putBoolean("autoReconnect", value) } }
     fun clear() { prefs.edit { clear() } }
 }

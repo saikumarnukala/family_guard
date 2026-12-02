@@ -12,6 +12,10 @@ Use test accounts/device names and non-sensitive content. Record each phone mode
 
 ## Camera and microphone
 
+- On the child phone, review Permission setup. Grant selected camera/microphone/notification permissions and verify no capture begins during setup.
+- Close and reopen the app; verify current Android grants are shown accurately. Start an approved camera/microphone session and verify already-granted runtime permissions are not requested again.
+- Deny or revoke a permission in Android settings. Return to the app and verify its status updates and the affected feature cannot capture until permission is restored. Test notifications disabled globally and the sharing notification channel disabled separately.
+
 - Request camera from the parent. Before child acceptance, verify the camera is not activated.
 - Decline permission and decline the in-app request; verify capture never starts.
 - Accept camera: verify moving video, front/back camera switch, privacy indicator and persistent Stop notification. Verify no microphone audio is sent in a camera-only session.
@@ -59,5 +63,13 @@ Use test accounts/device names and non-sensitive content. Record each phone mode
 - Cancel the system installer, return to FamilyGuard, then tap Install again. Verify the update succeeds without clearing app storage, and the saved family registration is preserved.
 - Attempt installation during live sharing; verify it is disabled until sharing ends.
 - Reopen the updated version and verify it reports the installed version and does not offer the same version again.
+
+## Visible automatic reconnect
+
+- With both apps open, stop the server or disconnect a phone's network. Verify the retry countdown increases up to 30 seconds and status returns to Connected after recovery.
+- Pause the connection during a retry. Verify no new connection is attempted until Connect now or automatic reconnect is enabled again.
+- Background the app while a retry is pending. Verify retries pause; reopen with auto reconnect enabled and verify a fresh connection attempt.
+- Disconnect during camera, microphone and screen sharing. Verify capture stops and does not resume after reconnection until a new request is approved.
+- Remove a device registration on the server while its app is open. Verify rejected authentication stops repeated attempts and the UI explains the rejected registration.
 
 Do not mark hardware scenarios as passed until observed on both actual devices.

@@ -22,6 +22,8 @@ The local-computer instructions below remain useful for development and same-Wi-
 
 **Phone updates:** Version 0.3.0 adds an in-app **App updates → Check → Download update → Install update** flow. Install this version manually once, then future compatible releases can be downloaded inside the app. Android asks for installation confirmation. See [the mobile update guide](docs/APP_UPDATES.md).
 
+**Permission setup and reconnect (0.4.0):** On the child phone, open **Permission setup → Review**, select the features to enable, and tap **Grant selected permissions**. Android remembers valid camera/microphone/location grants; denied, expired or revoked grants may need approval again. Notifications must be enabled for live sharing. Screen capture and each live-sharing request still need approval. The connection card retries automatically while the app is open, with a visible countdown, **Retry now**, and **Pause connection**. It never restarts media capture after a disconnect.
+
 | Feature | Behavior |
 | --- | --- |
 | Private pairing | One parent phone and one child phone per pair; single-use 8-digit code, valid for 5 minutes |
@@ -37,6 +39,8 @@ The local-computer instructions below remain useful for development and same-Wi-
 | Remove access | Either phone can unpair; device removal revokes its server credential |
 
 Both apps must be open and connected to receive new requests. A child's approved live session continues through its visible foreground service when switching to another app. Leaving the parent app ends viewing. Connection loss, timeout, unpairing, or either person's Stop action ends sharing. There is no hidden monitoring, automatic answering, recording, or boot-time capture.
+
+Automatic reconnection uses 2, 4, 8, 16, then 30-second retry delays and pauses outside the visible app. Pausing the connection disables automatic reconnect until you turn it back on. Authentication rejection and a replaced connection stop automatic retries to prevent loops. A fresh sharing request and consent are required after reconnection.
 
 **Not implemented:** hard app blocking, enforced daily screen-time limits, web filtering, geofences, multi-child dashboards, message/notification access, unattended remote control, background push alerts, or uninstall prevention. Android device-owner provisioning or a dedicated family-management product is needed for some enforced restrictions. The app explicitly labels its focus timer as a reminder.
 

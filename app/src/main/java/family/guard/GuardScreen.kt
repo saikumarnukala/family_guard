@@ -38,6 +38,8 @@ fun FamilyGuardTheme(content: @Composable () -> Unit) {
 
 @Composable
 fun GuardScreen(repo: GuardRepository, rtc: RtcEngine, updates: AppUpdates, onInstallUpdate: () -> Unit, onAcceptShare: (LiveSession) -> Unit,
+    permissions: PermissionReadiness, settingUpPermissions: Boolean, onSetupPermissions: (Set<String>) -> Unit,
+    onAppSettings: () -> Unit, onNotificationSettings: () -> Unit,
     onAcceptCommand: (ChildRequest) -> Unit, onUsageSettings: () -> Unit, hasUsageAccess: () -> Boolean,
     onShareReport: (Boolean) -> Unit, onMap: (SharedLocation) -> Unit) {
     val state by repo.state.collectAsStateWithLifecycle()
@@ -60,12 +62,9 @@ fun GuardScreen(repo: GuardRepository, rtc: RtcEngine, updates: AppUpdates, onIn
             UpdateCard(updates, onInstallUpdate, state.live != null)
             if (!state.registered) Onboarding(state, repo)
             else {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (state.connected) "● Connected" else if (state.connecting) "◌ Connecting" else "○ Offline",
-                        color = if (state.connected) Pine else MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                    Text("${state.role.uppercase()} PHONE", style = MaterialTheme.typography.labelSmall)
-                }
-                if (!state.connected && !state.connecting) OutlinedButton(onClick = repo::connect, modifier = Modifier.fillMaxWidth()) { Text("Reconnect") }
+                ConnectionCard(state, repo, now)
+                if (state.role == "child") PermissionSetupCard(permissions, settingUpPermissions || state.live != null,
+                    onSetupPermissions, onAppSettings, onNotificationSettings, onUsageSettings)
                 if (settings) SettingsCard(state, repo)
                 else {
                     Text(if (state.role == "parent") "Your family,\nwithin reach." else "Your space.\nYour safety.",
@@ -114,6 +113,84 @@ fun GuardScreen(repo: GuardRepository, rtc: RtcEngine, updates: AppUpdates, onIn
             else -> "${state.peer?.name} is checking that you’re okay. Tap ‘I’m okay’ to reply."
         }) }, confirmButton = { Button(onClick = { onAcceptCommand(request) }) { Text(if (request.command == "checkin") "I’m okay" else "Accept") } },
             dismissButton = { TextButton(onClick = { repo.respondCommand(request, false) }) { Text("Not now") } })
+    }
+}
+
+@Composable
+private fun ConnectionCard(state: GuardState, repo: GuardRepository, now: Long) {
+    Panel {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(when {
+                state.connected -> "● Connected"
+                state.connecting -> "◌ Connecting"
+                state.retryAt > 0 -> "◌ Reconnecting"
+                else -> "○ Offline"
+            }, color = if (state.connected) Pine else MaterialTheme.colorScheme.secondary, modifier = Modifier.weight(1f))
+            Text("${state.role.uppercase()} PHONE", style = MaterialTheme.typography.labelSmall)
+        }
+        state.connectionMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        if (state.retryAt > 0) Text("Retrying in ${((state.retryAt - now + 999) / 1000).coerceAtLeast(0)} seconds…", style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Reconnect automatically while the app is open", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = state.autoReconnect, onCheckedChange = repo::setAutoReconnect)
+        }
+        if (state.connected || state.connecting || state.retryAt > 0) {
+            TextButton(onClick = repo::pauseConnection, enabled = state.live == null) { Text("Pause connection") }
+        }
+        if (!state.connected && !state.connecting) {
+            OutlinedButton(onClick = repo::connect, modifier = Modifier.fillMaxWidth()) { Text(if (state.retryAt > 0) "Retry now" else "Connect now") }
+        }
+        Text("Reconnecting restores your family connection. It does not start or resume camera, microphone or screen sharing.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun PermissionSetupCard(permissions: PermissionReadiness, busy: Boolean, request: (Set<String>) -> Unit,
+    appSettings: () -> Unit, notificationSettings: () -> Unit, usageSettings: () -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf(listOf("camera", "microphone", "notifications")) }
+    val readiness = listOf(
+        Triple("camera", "Camera · video sharing", permissions.camera),
+        Triple("microphone", "Microphone · audio sharing", permissions.microphone),
+        Triple("location", "Approximate location · one-time requests", permissions.location),
+        Triple("notifications", "Notifications · visible sharing controls", permissions.notifications)
+    )
+    val missing = readiness.filterNot { it.third }
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Permission setup", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("${readiness.count { it.third }} of ${readiness.size} permissions allowed", style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Close" else "Review") }
+        }
+        Text("Grant permissions here once for the features you want. Android remembers them while the grants remain valid.", style = MaterialTheme.typography.bodySmall)
+        if (expanded) {
+            readiness.forEach { (key, label, allowed) ->
+                val canRequest = key != "notifications" || android.os.Build.VERSION.SDK_INT >= 33
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Checkbox(checked = allowed || key in selected, enabled = !allowed && !busy && canRequest,
+                        onCheckedChange = { checked -> selected = if (checked) (selected + key).distinct() else selected - key })
+                    Column(Modifier.weight(1f)) {
+                        Text(label, style = MaterialTheme.typography.bodyMedium)
+                        Text(if (allowed) "Allowed" else "Not allowed", color = if (allowed) Pine else MaterialTheme.colorScheme.secondary,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            val requested = missing.map { it.first }.filter { it in selected && (it != "notifications" || android.os.Build.VERSION.SDK_INT >= 33) }.toSet()
+            Button(onClick = { request(requested) }, enabled = requested.isNotEmpty() && !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(if (busy) "Finish the current request first" else "Grant selected permissions")
+            }
+            Text("This only opens Android permission prompts. It does not turn on your camera, microphone or location sharing. You still approve each live-sharing request.", style = MaterialTheme.typography.bodySmall)
+            if (!permissions.notifications) TextButton(onClick = notificationSettings, enabled = !busy) { Text("Open notification settings") }
+            TextButton(onClick = appSettings, enabled = !busy) { Text("Manage permissions in Android settings") }
+            Text("If Android no longer shows a prompt after a denial, use Android settings to change your choice.", style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
+            Text("App usage · ${if (permissions.usage) "allowed" else "optional access not enabled"}", style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = usageSettings, enabled = !busy) { Text("Manage usage access") }
+            Text("Screen sharing always asks for Android’s screen-capture approval when a new session starts.", style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
